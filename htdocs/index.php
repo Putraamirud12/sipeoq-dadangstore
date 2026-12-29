@@ -187,9 +187,30 @@ function kode_otomatis($conn, $tabel, $kolom, $prefix, $lebar = 3) {
 }
 
 // ===== Bagian atas dan bawah halaman =====
+function ikon_menu($file) {
+    switch ($file) {
+        case 'dashboard.php':
+            return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>';
+        case 'data_barang.php':
+            return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/></svg>';
+        case 'data_pemasok.php':
+            return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>';
+        case 'rekomendasi_eoq.php':
+            return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="2" width="16" height="20" rx="2"/><line x1="8" y1="6" x2="16" y2="6"/><line x1="8" y1="10" x2="10" y2="10"/><line x1="14" y1="10" x2="16" y2="10"/><line x1="8" y1="14" x2="10" y2="14"/><line x1="14" y1="14" x2="16" y2="14"/><line x1="8" y1="18" x2="16" y2="18"/></svg>';
+        case 'pesanan_pembelian.php':
+            return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>';
+        case 'laporan.php':
+            return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>';
+        default:
+            return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="4"/></svg>';
+    }
+}
+
 function atas($page_title) {
 $user = $_SESSION['user'];
 $peran = $user['peran'];
+$nama_user = $user['nama'] ?? ($user['username'] ?? 'Pengguna');
+$inisial = strtoupper(substr($nama_user, 0, 1));
 $current = $GLOBALS['hal'] . '.php';
 
 $menus = [
@@ -200,35 +221,64 @@ $menus = [
     ['file' => 'pesanan_pembelian.php', 'label' => 'Pemesanan Stok (PO)', 'roles' => ['pembelian']],
     ['file' => 'laporan.php', 'label' => 'Laporan', 'roles' => ['pemilik']],
 ];
+
+$label = $peran;
+foreach ($menus as $m) { if (akses_penuh() && $m['file'] === $current) $label = $m['roles'][0]; }
 ?>
 <!DOCTYPE html>
 <html lang="id">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Dadang Store &middot; <?= htmlspecialchars($page_title ?? 'Sistem Persediaan EOQ') ?></title>
+    <title>Dadang Store &middot; <?= htmlspecialchars($page_title ?? 'SIPEOQ') ?></title>
     <link rel="stylesheet" href="assets/style.css">
 </head>
 <body>
-<div class="shell">
-    <?php
-    $label = $peran;
-    foreach ($menus as $m) { if (akses_penuh() && $m['file'] === $current) $label = $m['roles'][0]; }
-    ?>
-    <div class="topbar">
-        <div>SIPEOQ &middot; Dadang Store &middot; <?= htmlspecialchars($page_title ?? '') ?></div>
-        <div><?= htmlspecialchars(label_peran($label)) ?> &middot; <a href="?hal=logout">Keluar</a></div>
-    </div>
-    <div class="nav-tabs">
-        <?php foreach ($menus as $m): if (akses_penuh() || in_array($peran, $m['roles'])): ?>
-            <a href="?hal=<?= basename($m['file'], '.php') ?>" class="<?= $current === $m['file'] ? 'active' : '' ?>"><?= htmlspecialchars($m['label']) ?></a>
-        <?php endif; endforeach; ?>
-    </div>
-    <div class="content">
+<div class="app-layout">
+    <aside class="sidebar no-print">
+        <div class="brand">
+            <div class="brand-mark">DS</div>
+            <div class="brand-text">
+                <strong>Dadang Store</strong>
+                <span>SIPEOQ &middot; Persediaan</span>
+            </div>
+        </div>
+        <div class="nav-label">Menu Utama</div>
+        <nav class="sidebar-nav">
+            <?php foreach ($menus as $m): if (akses_penuh() || in_array($peran, $m['roles'])): ?>
+                <a href="?hal=<?= basename($m['file'], '.php') ?>" class="<?= $current === $m['file'] ? 'active' : '' ?>">
+                    <?= ikon_menu($m['file']) ?>
+                    <span><?= htmlspecialchars($m['label']) ?></span>
+                </a>
+            <?php endif; endforeach; ?>
+        </nav>
+        <div class="sidebar-footer">
+            <div class="user-chip">
+                <div class="user-avatar"><?= htmlspecialchars($inisial) ?></div>
+                <div class="user-meta">
+                    <strong><?= htmlspecialchars($nama_user) ?></strong>
+                    <span><?= htmlspecialchars(label_peran($label)) ?></span>
+                </div>
+            </div>
+            <a href="?hal=logout" class="btn-logout">Keluar</a>
+        </div>
+    </aside>
+    <div class="main-area">
+        <header class="topbar no-print">
+            <div class="topbar-title">
+                <h1><?= htmlspecialchars($page_title ?? 'SIPEOQ') ?></h1>
+                <p>Sistem Informasi Persediaan &amp; EOQ &middot; Dadang Store</p>
+            </div>
+            <div class="topbar-right">
+                <span class="date-pill"><?= date('d M Y') ?></span>
+            </div>
+        </header>
+        <main class="content">
 <?php
 }
 
 function bawah() { ?>
+        </main>
     </div>
 </div>
 <script src="assets/script.js"></script>
@@ -290,32 +340,36 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Dadang Store &middot; Login</title>
+    <title>Dadang Store &middot; Masuk SIPEOQ</title>
     <link rel="stylesheet" href="assets/style.css">
 </head>
 <body>
-<div class="shell g1">
-    <div class="topbar">
-        <div>SIPEOQ &middot; Dadang Store</div>
-    </div>
-    <div class="content">
-        <div class="login-wrap">
-            <h2>Masuk ke akun</h2>
-            <?php if ($error): ?>
-                <div class="alert-box alert-err g2"><?= htmlspecialchars($error) ?></div>
-            <?php endif; ?>
-            <form method="post">
-                <div class="field">
-                    <label for="username">Nama pengguna</label>
-                    <input type="text" id="username" name="username" value="admin" required>
-                </div>
-                <div class="field">
-                    <label for="password">Kata sandi</label>
-                    <input type="password" id="password" name="password" value="admin123" required>
-                </div>
-                <button type="submit" class="btn">Masuk</button>
-            </form>
+<div class="login-page">
+    <div class="login-card">
+        <div class="login-brand">
+            <div class="brand-mark">DS</div>
+            <div class="brand-text">
+                <strong style="color:#0f172a;">Dadang Store</strong>
+                <span style="color:#64748b;">Sistem Persediaan &amp; EOQ</span>
+            </div>
         </div>
+        <h2>Masuk ke SIPEOQ</h2>
+        <p class="login-sub">Gunakan akun terdaftar untuk mengelola stok dan pemesanan barang.</p>
+        <?php if ($error): ?>
+            <div class="alert-box alert-err g2"><?= htmlspecialchars($error) ?></div>
+        <?php endif; ?>
+        <form method="post">
+            <div class="field">
+                <label for="username">Nama pengguna</label>
+                <input type="text" id="username" name="username" placeholder="Masukkan username" autocomplete="username" required>
+            </div>
+            <div class="field">
+                <label for="password">Kata sandi</label>
+                <input type="password" id="password" name="password" placeholder="Masukkan kata sandi" autocomplete="current-password" required>
+            </div>
+            <button type="submit" class="btn">Masuk</button>
+        </form>
+        <div class="login-foot">SIPEOQ &middot; Dadang Store</div>
     </div>
 </div>
 </body>
@@ -328,19 +382,64 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 if ($hal === 'dashboard') {
 wajib_login();
 $page_title = 'Dashboard Stok';
+$tahun_ini = (int)date('Y');
 
-$res_barang = $conn->query("SELECT id_barang FROM barang ORDER BY id_barang ASC");
+$res_barang = $conn->query("SELECT id_barang, harga_beli FROM barang ORDER BY id_barang ASC");
 $daftar = [];
 $perlu_dipesan = 0;
+$total_stok = 0;
+$nilai_persediaan = 0.0;
 while ($r = $res_barang->fetch_assoc()) {
     $m = hitung_metrik_eoq($conn, $r['id_barang']);
     if (!$m) continue;
     if ($m['perlu_pesan']) $perlu_dipesan++;
+    $total_stok += (int)$m['stok'];
+    $nilai_persediaan += (int)$m['stok'] * (float)$r['harga_beli'];
     $daftar[] = $m;
 }
 
 $total_barang = count($daftar);
 $po_berjalan = (int)$conn->query("SELECT COUNT(*) AS c FROM pesanan_pembelian WHERE status_po IN ('dibuat','dikirim')")->fetch_assoc()['c'];
+
+$rekap_dash = $conn->query("SELECT
+    COALESCE(SUM(CASE WHEN jenis = 'masuk' THEN jumlah ELSE 0 END), 0) AS t_masuk,
+    COALESCE(SUM(CASE WHEN jenis = 'keluar' THEN jumlah ELSE 0 END), 0) AS t_keluar
+    FROM transaksi_stok")->fetch_assoc();
+$total_masuk = (int)($rekap_dash['t_masuk'] ?? 0);
+$total_keluar = (int)($rekap_dash['t_keluar'] ?? 0);
+
+// Data grafik bulanan (tahun berjalan)
+$bulanan = [];
+for ($b = 1; $b <= 12; $b++) {
+    $bulanan[$b] = ['masuk' => 0, 'keluar' => 0];
+}
+$stmt_bln = $conn->prepare("SELECT MONTH(tanggal) AS bln,
+    COALESCE(SUM(CASE WHEN jenis = 'masuk' THEN jumlah ELSE 0 END), 0) AS masuk,
+    COALESCE(SUM(CASE WHEN jenis = 'keluar' THEN jumlah ELSE 0 END), 0) AS keluar
+    FROM transaksi_stok
+    WHERE YEAR(tanggal) = ?
+    GROUP BY MONTH(tanggal)");
+$stmt_bln->bind_param("i", $tahun_ini);
+$stmt_bln->execute();
+$res_bln = $stmt_bln->get_result();
+$max_bar = 1;
+while ($rb = $res_bln->fetch_assoc()) {
+    $idx = (int)$rb['bln'];
+    if ($idx >= 1 && $idx <= 12) {
+        $bulanan[$idx]['masuk'] = (int)$rb['masuk'];
+        $bulanan[$idx]['keluar'] = (int)$rb['keluar'];
+        $max_bar = max($max_bar, (int)$rb['masuk'], (int)$rb['keluar']);
+    }
+}
+$nama_bulan = [1=>'Jan','Feb','Mar','Apr','Mei','Jun','Jul','Agu','Sep','Okt','Nov','Des'];
+
+// Aktivitas gudang terbaru
+$aktivitas = $conn->query("SELECT t.id_transaksi, t.tanggal, t.jenis, t.jumlah, b.nama_barang, u.nama
+    FROM transaksi_stok t
+    JOIN barang b ON t.id_barang = b.id_barang
+    LEFT JOIN pengguna u ON t.id_pengguna = u.id_pengguna
+    ORDER BY t.tanggal DESC, t.id_transaksi DESC
+    LIMIT 6")->fetch_all(MYSQLI_ASSOC);
 
 atas($page_title);
 ?>
@@ -348,52 +447,167 @@ atas($page_title);
     <div class="alert-box alert-err g3">Akses halaman dibatasi sesuai peran pengguna.</div>
 <?php endif; ?>
 
-<div class="cards-3">
-    <div class="stat-card">
-        <div class="label">Total barang</div>
+<section class="hero-banner">
+    <div class="hero-content">
+        <div class="hero-kicker">Sistem Informasi Persediaan &middot; Dadang Store</div>
+        <h2>Pantau Stok &amp; Pemesanan dengan Mudah</h2>
+        <p>Ringkasan stok real-time, pergerakan barang masuk dan keluar, serta pemantauan titik pemesanan ulang agar persediaan toko tetap terkendali.</p>
+    </div>
+    <div class="hero-badge">Tahun <?= $tahun_ini ?></div>
+</section>
+
+<div class="kpi-grid">
+    <div class="stat-card accent-teal">
+        <div class="label">Jenis Barang</div>
         <div class="val"><?= $total_barang ?></div>
+        <div class="sub">item terdaftar</div>
     </div>
-    <div class="stat-card">
-        <div class="label">Perlu dipesan</div>
-        <div class="val"><?= $perlu_dipesan ?></div>
+    <div class="stat-card accent-blue">
+        <div class="label">Total Stok</div>
+        <div class="val"><?= number_format($total_stok, 0, ',', '.') ?></div>
+        <div class="sub">unit tersedia</div>
     </div>
-    <div class="stat-card">
-        <div class="label">PO berjalan</div>
-        <div class="val"><?= $po_berjalan ?></div>
+    <div class="stat-card accent-teal">
+        <div class="label">Barang Masuk</div>
+        <div class="val text-teal"><?= number_format($total_masuk, 0, ',', '.') ?></div>
+        <div class="sub">akumulasi tercatat</div>
+    </div>
+    <div class="stat-card accent-amber">
+        <div class="label">Barang Keluar</div>
+        <div class="val text-amber"><?= number_format($total_keluar, 0, ',', '.') ?></div>
+        <div class="sub">akumulasi tercatat</div>
     </div>
 </div>
 
-<table>
-    <thead>
-        <tr>
-            <th>Kode</th>
-            <th>Nama barang</th>
-            <th>Stok</th>
-            <th>ROP</th>
-            <th>Status</th>
-        </tr>
-    </thead>
-    <tbody>
-        <?php foreach ($daftar as $item): ?>
-        <tr>
-            <td><?= htmlspecialchars($item['id_barang']) ?></td>
-            <td><?= htmlspecialchars($item['nama_barang']) ?></td>
-            <td><?= (int)$item['stok'] ?></td>
-            <td><?= (int)$item['rop'] ?></td>
-            <td>
-                <?php if ($item['perlu_pesan']): ?>
-                    <span class="badge badge-warn">Perlu dipesan</span>
-                <?php else: ?>
-                    <span class="badge badge-ok">Aman</span>
+<div class="cards-3">
+    <div class="stat-card">
+        <div class="label">Nilai Persediaan</div>
+        <div class="val"><?= rupiah($nilai_persediaan) ?></div>
+        <div class="sub">berdasarkan harga beli</div>
+    </div>
+    <div class="stat-card accent-red">
+        <div class="label">Perlu Pesan Ulang</div>
+        <div class="val <?= $perlu_dipesan > 0 ? 'text-red' : '' ?>"><?= $perlu_dipesan ?></div>
+        <div class="sub">barang stok &le; batas ROP</div>
+    </div>
+    <div class="stat-card">
+        <div class="label">PO Berjalan</div>
+        <div class="val"><?= $po_berjalan ?></div>
+        <div class="sub">status dibuat / dikirim</div>
+    </div>
+</div>
+
+<div class="panel-grid">
+    <div class="panel-card">
+        <div class="panel-head">
+            <div>
+                <h3>Pergerakan Barang Bulanan</h3>
+                <p>Perbandingan kuantitas masuk dan keluar tahun <?= $tahun_ini ?></p>
+            </div>
+        </div>
+        <div class="bar-chart">
+            <?php for ($m_idx = 1; $m_idx <= 12; $m_idx++):
+                $in_val = $bulanan[$m_idx]['masuk'];
+                $out_val = $bulanan[$m_idx]['keluar'];
+                $h_in = $in_val > 0 ? max(6, round(($in_val / $max_bar) * 145)) : 4;
+                $h_out = $out_val > 0 ? max(6, round(($out_val / $max_bar) * 145)) : 4;
+            ?>
+            <div class="bar-col" title="<?= $nama_bulan[$m_idx] ?>: Masuk <?= $in_val ?>, Keluar <?= $out_val ?>">
+                <div class="bar-pair">
+                    <div class="bar bar-in" style="height:<?= $h_in ?>px;"></div>
+                    <div class="bar bar-out" style="height:<?= $h_out ?>px;"></div>
+                </div>
+                <span class="bar-label"><?= $nama_bulan[$m_idx] ?></span>
+            </div>
+            <?php endfor; ?>
+        </div>
+        <div class="chart-legend">
+            <span><i class="dot dot-in"></i>Barang masuk</span>
+            <span><i class="dot dot-out"></i>Barang keluar</span>
+        </div>
+    </div>
+
+    <div class="panel-card">
+        <div class="panel-head">
+            <div>
+                <h3>Status Stok Barang</h3>
+                <p>Perbandingan stok terhadap batas ROP</p>
+            </div>
+        </div>
+        <table>
+            <thead>
+                <tr>
+                    <th>Barang</th>
+                    <th>Stok</th>
+                    <th>ROP</th>
+                    <th>Status</th>
+                </tr>
+            </thead>
+            <tbody>
+                <?php foreach (array_slice($daftar, 0, 6) as $item): ?>
+                <tr>
+                    <td><?= htmlspecialchars($item['nama_barang']) ?></td>
+                    <td><strong><?= (int)$item['stok'] ?></strong></td>
+                    <td><?= (int)$item['rop'] ?></td>
+                    <td>
+                        <?php if ($item['perlu_pesan']): ?>
+                            <span class="badge badge-warn">Perlu dipesan</span>
+                        <?php else: ?>
+                            <span class="badge badge-ok">Aman</span>
+                        <?php endif; ?>
+                    </td>
+                </tr>
+                <?php endforeach; ?>
+                <?php if (empty($daftar)): ?>
+                <tr><td colspan="4">Belum ada data barang.</td></tr>
                 <?php endif; ?>
-            </td>
-        </tr>
-        <?php endforeach; ?>
-        <?php if (empty($daftar)): ?>
-        <tr><td colspan="5">Belum ada data barang.</td></tr>
+            </tbody>
+        </table>
+    </div>
+</div>
+
+<div class="panel-card">
+    <div class="panel-head">
+        <div>
+            <h3>Aktivitas Gudang Terbaru</h3>
+            <p>Riwayat keluar masuk barang terakhir yang tercatat oleh sistem</p>
+        </div>
+        <?php if (akses_penuh() || in_array($_SESSION['user']['peran'] ?? '', ['admin_gudang', 'penjualan'])): ?>
+            <a href="?hal=data_barang&tab=history" class="btn btn-outline btn-sm">Lihat semua</a>
         <?php endif; ?>
-    </tbody>
-</table>
+    </div>
+    <table>
+        <thead>
+            <tr>
+                <th>Tanggal</th>
+                <th>Keterangan</th>
+                <th>Nama Barang</th>
+                <th>Jumlah</th>
+                <th>Petugas</th>
+            </tr>
+        </thead>
+        <tbody>
+            <?php foreach ($aktivitas as $ak): ?>
+            <tr>
+                <td><?= date('d-m-Y', strtotime($ak['tanggal'])) ?></td>
+                <td>
+                    <?php if ($ak['jenis'] === 'masuk'): ?>
+                        <span class="badge badge-ok">Barang Masuk</span>
+                    <?php else: ?>
+                        <span class="badge badge-out">Barang Keluar</span>
+                    <?php endif; ?>
+                </td>
+                <td><?= htmlspecialchars($ak['nama_barang']) ?></td>
+                <td><strong><?= (int)$ak['jumlah'] ?></strong></td>
+                <td><?= htmlspecialchars($ak['nama'] ?? '-') ?></td>
+            </tr>
+            <?php endforeach; ?>
+            <?php if (empty($aktivitas)): ?>
+            <tr><td colspan="5">Belum ada aktivitas gudang tercatat.</td></tr>
+            <?php endif; ?>
+        </tbody>
+    </table>
+</div>
 <?php
     bawah();
     exit;
