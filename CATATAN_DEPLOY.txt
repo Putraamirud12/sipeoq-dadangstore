@@ -1,0 +1,64 @@
+PAKET DEPLOY SIPEOQ - DADANG STORE -> INFINITYFREE & GITHUB
+==========================================================
+
+Isi folder ini:
+  db_persediaan_eoq_infinityfree.sql  -> PAKAI INI untuk impor di phpMyAdmin hosting
+  htdocs/                             -> unggah ISINYA ke folder /htdocs di hosting
+  .gitignore                          -> mengabaikan htdocs/inc/config.php dan berkas rahasia
+  CATATAN_DEPLOY.txt                  -> catatan langkah deploy & push GitHub (file ini)
+
+Struktur htdocs/:
+  index.php                           -> aplikasi utama SIPEOQ
+  assets/style.css                    -> tampilan CSS
+  assets/script.js                    -> interaksi JS
+  inc/.htaccess                       -> memblokir akses browser ke folder inc/
+  inc/config.php                      -> ISI dengan kredensial InfinityFree (JANGAN push ke GitHub!)
+  inc/config.example.php              -> template aman untuk di-push ke GitHub
+
+Batasan InfinityFree yang sudah disesuaikan:
+  - Semua tabel ENGINE=MyISAM (tanpa ENGINE=InnoDB)
+  - Tanpa FOREIGN KEY, TRIGGER, VIEW, PROCEDURE, FUNCTION, EVENT, DEFINER
+  - Tanpa CREATE DATABASE dan tanpa USE di file SQL
+  - Aman diimpor ulang karena memakai DROP TABLE IF EXISTS
+  - Update stok barang dilakukan langsung di PHP (tidak butuh TRIGGER MySQL)
+  - GET_LOCK dipakai sebagai pengganti transaksi InnoDB
+  - APP_DEBUG = false agar error teknis database tidak bocor ke pengunjung
+
+LANGKAH 1: DEPLOY KE INFINITYFREE
+  1. Login ke InfinityFree > akun hosting > MySQL Databases.
+  2. Buat database baru (misal: db_persediaan_eoq). Catat:
+     - MySQL Hostname (sqlXXX.infinityfree.com, BUKAN localhost!)
+     - MySQL Database Name (if0_XXXXXXXX_...)
+     - MySQL Username (if0_XXXXXXXX)
+     - MySQL Password
+  3. Buka phpMyAdmin hosting > klik database yang baru dibuat > tab Import >
+     pilih file `db_persediaan_eoq_infinityfree.sql` > Go.
+  4. Edit `htdocs/inc/config.php`: ganti ISI_MYSQL_HOSTNAME, ISI_NAMA_DATABASE,
+     ISI_USERNAME_DB, dan ISI_PASSWORD_DB dengan data dari langkah 2.
+  5. Buka File Manager di InfinityFree > masuk ke folder `/htdocs` > unggah
+     seluruh ISI folder `htdocs/` (index.php, folder assets/, dan folder inc/).
+  6. Buka alamat subdomain InfinityFree Anda di browser lalu login:
+     - Admin     : admin   / admin123
+     - Penjualan : jual    / jual123
+     - Pembelian : beli    / beli123
+     - Pemilik   : pemilik / pemilik123
+
+LANGKAH 2: PUSH KE GITHUB (AMAN)
+  Pastikan `htdocs/inc/config.php` TIDAK ikut ter-commit!
+  Jalankan di PowerShell / Terminal di dalam folder `sipeoq_deploy`:
+
+    git init
+    git branch -M main
+    git config user.name "Nama Anda"
+    git config user.email "email-anda@contoh.com"
+    git status --ignored
+    git add .
+    git status
+
+  PERIKSA: pastikan `htdocs/inc/config.php` TIDAK muncul di "Changes to be committed".
+  Yang harus muncul adalah `htdocs/inc/config.example.php` dan `.gitignore`.
+  Jika sudah aman:
+
+    git commit -m "Paket deploy SIPEOQ untuk InfinityFree"
+    git remote add origin https://github.com/NAMA-PENGGUNA/NAMA-REPO.git
+    git push -u origin main
