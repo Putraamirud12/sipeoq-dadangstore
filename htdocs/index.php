@@ -194,12 +194,10 @@ $current = $GLOBALS['hal'] . '.php';
 
 $menus = [
     ['file' => 'dashboard.php', 'label' => 'Dashboard Stok', 'roles' => ['admin_gudang', 'penjualan', 'pembelian', 'pemilik']],
-    ['file' => 'data_barang.php', 'label' => 'Data Barang', 'roles' => ['admin_gudang']],
+    ['file' => 'data_barang.php', 'label' => 'Data Barang', 'roles' => ['admin_gudang', 'penjualan']],
     ['file' => 'data_pemasok.php', 'label' => 'Data Pemasok', 'roles' => ['admin_gudang']],
-    ['file' => 'barang_masuk.php', 'label' => 'Barang Masuk', 'roles' => ['admin_gudang']],
-    ['file' => 'barang_keluar.php', 'label' => 'Barang Keluar', 'roles' => ['penjualan']],
     ['file' => 'rekomendasi_eoq.php', 'label' => 'Rekomendasi EOQ', 'roles' => ['pembelian']],
-    ['file' => 'pesanan_pembelian.php', 'label' => 'Pesanan Pembelian', 'roles' => ['pembelian']],
+    ['file' => 'pesanan_pembelian.php', 'label' => 'Pemesanan Stok (PO)', 'roles' => ['pembelian']],
     ['file' => 'laporan.php', 'label' => 'Laporan', 'roles' => ['pemilik']],
 ];
 ?>
@@ -239,6 +237,16 @@ function bawah() { ?>
 <?php }
 
 $hal = $_GET['hal'] ?? 'dashboard';
+if ($hal === 'barang_masuk') {
+    $qs = !empty($_GET['id_po']) ? '&id_po=' . urlencode($_GET['id_po']) : '';
+    header('Location: ?hal=data_barang&tab=masuk' . $qs);
+    exit;
+}
+if ($hal === 'barang_keluar') {
+    $qs = !empty($_GET['id_barang']) ? '&id_barang=' . urlencode($_GET['id_barang']) : '';
+    header('Location: ?hal=data_barang&tab=keluar' . $qs);
+    exit;
+}
 
 if ($hal === 'logout') {
     session_destroy();
@@ -391,15 +399,28 @@ atas($page_title);
     exit;
 }
 
-// ===== data_barang =====
+// ===== data_barang (Terpadu: Daftar Barang, Barang Masuk, Barang Keluar, History) =====
 if ($hal === 'data_barang') {
-wajib_login(['admin_gudang']);
+wajib_login(['admin_gudang', 'penjualan']);
+$peran_aktif = $_SESSION['user']['peran'] ?? '';
+$bisa_kelola = akses_penuh() || $peran_aktif === 'admin_gudang';
+$bisa_keluar = akses_penuh() || $peran_aktif === 'penjualan';
+
+$tab = $_GET['tab'] ?? ($bisa_kelola ? 'daftar' : 'keluar');
+$tab_valid = ['daftar', 'masuk', 'keluar', 'history'];
+if (!in_array($tab, $tab_valid, true)) {
+    $tab = $bisa_kelola ? 'daftar' : 'keluar';
+}
+if (!$bisa_kelola && in_array($tab, ['daftar', 'masuk'], true)) {
+    $tab = 'keluar';
+}
 $page_title = 'Data Barang';
 
 $pesan = '';
 $error = '';
 
-if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+// --- Aksi POST untuk Tab Daftar Barang (tambah/ubah barang) ---
+if ($tab === 'daftar' && $bisa_kelola && $_SERVER['REQUEST_METHOD'] === 'POST') {
     $aksi         = $_POST['aksi'] ?? '';
     $id_barang    = trim($_POST['id_barang'] ?? '');
     $id_pemasok   = trim($_POST['id_pemasok'] ?? '');
@@ -437,7 +458,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 }
 
-if (isset($_GET['hapus'])) {
+// --- Aksi Hapus Barang ---
+if ($tab === 'daftar' && $bisa_kelola && isset($_GET['hapus'])) {
     $id_hapus = trim($_GET['hapus']);
     try {
         $cek_trx = $conn->prepare("SELECT COUNT(*) AS c FROM transaksi_stok WHERE id_barang = ?");
@@ -451,7 +473,7 @@ if (isset($_GET['hapus'])) {
         $jml_po = (int)$cek_po->get_result()->fetch_assoc()['c'];
 
         if ($jml_trx > 0 || $jml_po > 0) {
-            $error = "Barang yang sudah memiliki riwayat transaksi atau pesanan pembelian tidak dapat dihapus.";
+            $error = "Barang yang sudah memiliki riwayat transaksi atau pemesanan stok (PO) tidak dapat dihapus.";
         } else {
             $del_eoq = $conn->prepare("DELETE FROM hasil_eoq WHERE id_barang = ?");
             $del_eoq->bind_param("s", $id_hapus);
@@ -466,39 +488,184 @@ if (isset($_GET['hapus'])) {
     }
 }
 
-$edit_item = null;
-if (isset($_GET['ubah'])) {
-    $st = $conn->prepare("SELECT * FROM barang WHERE id_barang = ?");
-    $st->bind_param("s", $_GET['ubah']);
-    $st->execute();
-    $edit_item = $st->get_result()->fetch_assoc();
-}
+// --- Aksi POST untuk Tab Barang Masuk ---
+if ($tab === 'masuk' && $bisa_kelola && $_SERVER['REQUEST_METHOD'] === 'POST') {
+    $aksi   = $_POST['aksi'] ?? '';
+    $id_po  = trim($_POST['id_po'] ?? '');
+    $jumlah = (int)($_POST['jumlah_diterima'] ?? 0);
+    $sesuai = isset($_POST['sesuai']);
 
-$cari = trim($_GET['cari'] ?? '');
-if ($cari !== '') {
-    $like = "%$cari%";
-    $stmt = $conn->prepare("SELECT * FROM barang WHERE id_barang LIKE ? OR nama_barang LIKE ? ORDER BY id_barang ASC");
-    $stmt->bind_param("ss", $like, $like);
+    $stmt = $conn->prepare("SELECT d.id_barang, d.jumlah_pesan FROM detail_po d JOIN pesanan_pembelian p ON d.id_po = p.id_po WHERE p.id_po = ? AND p.status_po = 'dikirim'");
+    $stmt->bind_param("s", $id_po);
     $stmt->execute();
-    $barang_list = $stmt->get_result()->fetch_all(MYSQLI_ASSOC);
-} else {
-    $barang_list = $conn->query("SELECT * FROM barang ORDER BY id_barang ASC")->fetch_all(MYSQLI_ASSOC);
+    $po_detail = $stmt->get_result()->fetch_assoc();
+
+    if (!$po_detail) {
+        $error = "PO tidak ditemukan atau belum berstatus dikirim.";
+    } elseif ($aksi === 'tolak' || !$sesuai) {
+        $pesan = "Barang pada $id_po ditolak karena tidak sesuai pesanan. Stok tidak berubah dan retur ditangani di luar sistem.";
+    } elseif ($jumlah <= 0) {
+        $error = "Jumlah diterima harus lebih dari 0.";
+    } elseif ($aksi === 'simpan') {
+        kunci_proses($conn);
+        try {
+            $stok_sebelum = ambil_stok_barang($conn, $po_detail['id_barang']);
+            $id_trx = kode_otomatis($conn, 'transaksi_stok', 'id_transaksi', 'TRX-', 4);
+            $id_user = $_SESSION['user']['id_pengguna'];
+            $ins = $conn->prepare("INSERT INTO transaksi_stok (id_transaksi, id_barang, id_pengguna, tanggal, jenis, jumlah) VALUES (?, ?, ?, CURDATE(), 'masuk', ?)");
+            $ins->bind_param("sssi", $id_trx, $po_detail['id_barang'], $id_user, $jumlah);
+            $ins->execute();
+
+            $stok_sesudah = ambil_stok_barang($conn, $po_detail['id_barang']);
+            if ($stok_sesudah === $stok_sebelum) {
+                $upd_stok = $conn->prepare("UPDATE barang SET stok = stok + ? WHERE id_barang = ?");
+                $upd_stok->bind_param("is", $jumlah, $po_detail['id_barang']);
+                $upd_stok->execute();
+                $stok_sesudah = $stok_sebelum + $jumlah;
+            }
+
+            $upd = $conn->prepare("UPDATE pesanan_pembelian SET status_po = 'diterima' WHERE id_po = ?");
+            $upd->bind_param("s", $id_po);
+            $upd->execute();
+
+            lepas_kunci($conn);
+            $pesan = "Penerimaan $jumlah unit tersimpan ($id_trx). Stok bertambah menjadi $stok_sesudah unit dan status $id_po diterima.";
+        } catch (mysqli_sql_exception $e) {
+            lepas_kunci($conn);
+            $error = pesan_error_aman("Gagal menyimpan barang masuk", $e);
+        }
+    }
 }
 
-$pemasok_list = $conn->query("SELECT id_pemasok, nama_pemasok FROM pemasok ORDER BY id_pemasok")->fetch_all(MYSQLI_ASSOC);
-$tampil_form = isset($_GET['tambah']) || $edit_item !== null;
+// --- Aksi POST untuk Tab Barang Keluar ---
+$barang_opsi = $conn->query("SELECT id_barang, nama_barang, stok FROM barang ORDER BY id_barang ASC")->fetch_all(MYSQLI_ASSOC);
+$selected_id = $_POST['id_barang'] ?? ($_GET['id_barang'] ?? ($barang_opsi[0]['id_barang'] ?? ''));
+
+if ($tab === 'keluar' && $bisa_keluar && $_SERVER['REQUEST_METHOD'] === 'POST') {
+    $jumlah = (int)($_POST['jumlah'] ?? 0);
+    $stok_sebelum = ambil_stok_barang($conn, $selected_id);
+
+    if ($selected_id === '') {
+        $error = "Silakan pilih barang terlebih dahulu.";
+    } elseif ($jumlah <= 0) {
+        $error = "Jumlah keluar harus lebih dari 0.";
+    } elseif ($jumlah > $stok_sebelum) {
+        $error = "Stok tidak mencukupi. Stok tersedia saat ini: $stok_sebelum unit.";
+    } else {
+        kunci_proses($conn);
+        try {
+            $id_trx = kode_otomatis($conn, 'transaksi_stok', 'id_transaksi', 'TRX-', 4);
+            $id_user = $_SESSION['user']['id_pengguna'];
+            $stmt = $conn->prepare("INSERT INTO transaksi_stok (id_transaksi, id_barang, id_pengguna, tanggal, jenis, jumlah) VALUES (?, ?, ?, CURDATE(), 'keluar', ?)");
+            $stmt->bind_param("sssi", $id_trx, $selected_id, $id_user, $jumlah);
+            $stmt->execute();
+
+            $stok_sesudah = ambil_stok_barang($conn, $selected_id);
+            if ($stok_sesudah === $stok_sebelum) {
+                $upd_stok = $conn->prepare("UPDATE barang SET stok = stok - ? WHERE id_barang = ?");
+                $upd_stok->bind_param("is", $jumlah, $selected_id);
+                $upd_stok->execute();
+            }
+
+            $metrik = hitung_metrik_eoq($conn, $selected_id);
+            if ($metrik) {
+                simpan_hasil_eoq($conn, $metrik);
+            }
+
+            lepas_kunci($conn);
+
+            if ($metrik && $metrik['perlu_pesan']) {
+                $pesan = "Tersimpan ($id_trx). Stok {$metrik['stok']} ≤ ROP {$metrik['rop']}, rekomendasi EOQ ({$metrik['eoq']} unit) tersedia di menu Rekomendasi EOQ.";
+            } elseif ($metrik) {
+                $pesan = "Tersimpan ($id_trx). Stok tersisa {$metrik['stok']} unit (masih di atas ROP {$metrik['rop']}).";
+            } else {
+                $pesan = "Transaksi keluar $id_trx berhasil disimpan.";
+            }
+        } catch (mysqli_sql_exception $e) {
+            lepas_kunci($conn);
+            $error = pesan_error_aman("Gagal menyimpan transaksi keluar", $e);
+        }
+    }
+}
+
+// --- Hitung total ringkasan barang masuk & keluar ---
+$rekap_total = $conn->query("SELECT
+    COALESCE(SUM(CASE WHEN jenis = 'masuk' THEN jumlah ELSE 0 END), 0) AS total_masuk,
+    COALESCE(SUM(CASE WHEN jenis = 'keluar' THEN jumlah ELSE 0 END), 0) AS total_keluar,
+    COUNT(*) AS total_trx
+    FROM transaksi_stok")->fetch_assoc();
+$total_masuk_all  = (int)($rekap_total['total_masuk'] ?? 0);
+$total_keluar_all = (int)($rekap_total['total_keluar'] ?? 0);
+$total_trx_all    = (int)($rekap_total['total_trx'] ?? 0);
+
+// --- Rekap masuk & keluar per barang ---
+$rekap_per_barang = [];
+$res_rekap = $conn->query("SELECT id_barang,
+    COALESCE(SUM(CASE WHEN jenis = 'masuk' THEN jumlah ELSE 0 END), 0) AS jml_masuk,
+    COALESCE(SUM(CASE WHEN jenis = 'keluar' THEN jumlah ELSE 0 END), 0) AS jml_keluar
+    FROM transaksi_stok GROUP BY id_barang");
+while ($rk = $res_rekap->fetch_assoc()) {
+    $rekap_per_barang[$rk['id_barang']] = [
+        'masuk' => (int)$rk['jml_masuk'],
+        'keluar' => (int)$rk['jml_keluar'],
+    ];
+}
 
 atas($page_title);
 ?>
+<div class="toolbar" style="margin-bottom:16px;flex-wrap:wrap;gap:8px;">
+    <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        <?php if ($bisa_kelola): ?>
+            <a href="?hal=data_barang&tab=daftar" class="btn <?= $tab === 'daftar' ? '' : 'btn-outline' ?>">Daftar Barang</a>
+            <a href="?hal=data_barang&tab=masuk" class="btn <?= $tab === 'masuk' ? '' : 'btn-outline' ?>">Barang Masuk</a>
+        <?php endif; ?>
+        <?php if ($bisa_keluar): ?>
+            <a href="?hal=data_barang&tab=keluar" class="btn <?= $tab === 'keluar' ? '' : 'btn-outline' ?>">Barang Keluar</a>
+        <?php endif; ?>
+        <a href="?hal=data_barang&tab=history" class="btn <?= $tab === 'history' ? '' : 'btn-outline' ?>">History Mutasi</a>
+    </div>
+</div>
+
 <?php if ($pesan): ?><div class="alert-box g3"><?= htmlspecialchars($pesan) ?></div><?php endif; ?>
 <?php if ($error): ?><div class="alert-box alert-err g3"><?= htmlspecialchars($error) ?></div><?php endif; ?>
 
+<?php if ($tab === 'daftar' && $bisa_kelola):
+    $edit_item = null;
+    if (isset($_GET['ubah'])) {
+        $st = $conn->prepare("SELECT * FROM barang WHERE id_barang = ?");
+        $st->bind_param("s", $_GET['ubah']);
+        $st->execute();
+        $edit_item = $st->get_result()->fetch_assoc();
+    }
+
+    $cari = trim($_GET['cari'] ?? '');
+    if ($cari !== '') {
+        $like = "%$cari%";
+        $stmt = $conn->prepare("SELECT * FROM barang WHERE id_barang LIKE ? OR nama_barang LIKE ? ORDER BY id_barang ASC");
+        $stmt->bind_param("ss", $like, $like);
+        $stmt->execute();
+        $barang_list = $stmt->get_result()->fetch_all(MYSQLI_ASSOC);
+    } else {
+        $barang_list = $conn->query("SELECT * FROM barang ORDER BY id_barang ASC")->fetch_all(MYSQLI_ASSOC);
+    }
+
+    $pemasok_list = $conn->query("SELECT id_pemasok, nama_pemasok FROM pemasok ORDER BY id_pemasok")->fetch_all(MYSQLI_ASSOC);
+    $tampil_form = isset($_GET['tambah']) || $edit_item !== null;
+
+    $history_terbaru = $conn->query("SELECT t.id_transaksi, t.tanggal, t.jenis, t.jumlah, b.id_barang, b.nama_barang, u.nama
+        FROM transaksi_stok t
+        JOIN barang b ON t.id_barang = b.id_barang
+        LEFT JOIN pengguna u ON t.id_pengguna = u.id_pengguna
+        ORDER BY t.tanggal DESC, t.id_transaksi DESC
+        LIMIT 10")->fetch_all(MYSQLI_ASSOC);
+?>
 <div class="toolbar">
     <form method="get" class="g6">
         <input type="hidden" name="hal" value="data_barang">
+        <input type="hidden" name="tab" value="daftar">
         <input type="text" name="cari" placeholder="Cari barang..." value="<?= htmlspecialchars($cari) ?>" class="g7">
     </form>
-    <a href="?hal=data_barang&tambah=1" class="btn">+ Tambah barang</a>
+    <a href="?hal=data_barang&tab=daftar&tambah=1" class="btn">+ Tambah barang</a>
 </div>
 
 <?php if ($tampil_form): ?>
@@ -507,7 +674,7 @@ atas($page_title);
     <?php if (empty($pemasok_list)): ?>
         <div class="alert-box alert-err g3">Belum ada data pemasok. Silakan tambahkan pemasok terlebih dahulu di menu <b>Data Pemasok</b>.</div>
     <?php else: ?>
-    <form method="post" class="form-grid">
+    <form method="post" action="?hal=data_barang&tab=daftar" class="form-grid">
         <input type="hidden" name="aksi" value="<?= $edit_item ? 'ubah' : 'tambah' ?>">
         <div class="form-row">
             <label>Kode Barang</label>
@@ -555,7 +722,7 @@ atas($page_title);
         </div>
         <div class="g8">
             <button type="submit" class="btn">Simpan</button>
-            <a href="?hal=data_barang" class="btn btn-outline">Batal</a>
+            <a href="?hal=data_barang&tab=daftar" class="btn btn-outline">Batal</a>
         </div>
     </form>
     <?php endif; ?>
@@ -569,6 +736,8 @@ atas($page_title);
             <th>Nama</th>
             <th>Satuan</th>
             <th>Stok</th>
+            <th>Masuk</th>
+            <th>Keluar</th>
             <th>Harga beli</th>
             <th>S</th>
             <th>H</th>
@@ -577,27 +746,265 @@ atas($page_title);
         </tr>
     </thead>
     <tbody>
-        <?php foreach ($barang_list as $b): ?>
+        <?php foreach ($barang_list as $b):
+            $rk = $rekap_per_barang[$b['id_barang']] ?? ['masuk' => 0, 'keluar' => 0];
+        ?>
         <tr>
             <td><?= htmlspecialchars($b['id_barang']) ?></td>
             <td><?= htmlspecialchars($b['nama_barang']) ?></td>
             <td><?= htmlspecialchars($b['satuan']) ?></td>
             <td><?= (int)$b['stok'] ?></td>
+            <td><?= $rk['masuk'] ?></td>
+            <td><?= $rk['keluar'] ?></td>
             <td><?= number_format((float)$b['harga_beli'], 0, ',', '.') ?></td>
             <td><?= number_format((float)$b['biaya_pesan'], 0, ',', '.') ?></td>
             <td><?= number_format((float)$b['biaya_simpan'], 0, ',', '.') ?></td>
             <td><?= (int)$b['safety_stock'] ?></td>
             <td>
-                <a href="?hal=data_barang&ubah=<?= urlencode($b['id_barang']) ?>" class="g9">Ubah</a> &middot;
-                <a href="?hal=data_barang&hapus=<?= urlencode($b['id_barang']) ?>" data-konfirmasi="Hapus barang ini?" class="g9">Hapus</a>
+                <a href="?hal=data_barang&tab=daftar&ubah=<?= urlencode($b['id_barang']) ?>" class="g9">Ubah</a> &middot;
+                <a href="?hal=data_barang&tab=daftar&hapus=<?= urlencode($b['id_barang']) ?>" data-konfirmasi="Hapus barang ini?" class="g9">Hapus</a>
             </td>
         </tr>
         <?php endforeach; ?>
         <?php if (empty($barang_list)): ?>
-        <tr><td colspan="9">Belum ada data barang.</td></tr>
+        <tr><td colspan="11">Belum ada data barang.</td></tr>
         <?php endif; ?>
     </tbody>
 </table>
+
+<div class="g18" style="margin-top:16px;display:flex;justify-content:space-between;flex-wrap:wrap;gap:12px;">
+    <span><strong>Total Barang Masuk:</strong> <?= number_format($total_masuk_all, 0, ',', '.') ?> unit</span>
+    <span><strong>Total Barang Keluar:</strong> <?= number_format($total_keluar_all, 0, ',', '.') ?> unit</span>
+    <span><strong>Total Transaksi Tercatat:</strong> <?= number_format($total_trx_all, 0, ',', '.') ?> kali</span>
+</div>
+
+<div class="toolbar" style="margin-top:20px;margin-bottom:8px;">
+    <h3 style="margin:0;">Riwayat Mutasi Barang Terbaru (Masuk &amp; Keluar)</h3>
+    <a href="?hal=data_barang&tab=history" class="btn btn-outline">Lihat semua history</a>
+</div>
+<table>
+    <thead>
+        <tr>
+            <th>ID Transaksi</th>
+            <th>Tanggal</th>
+            <th>Keterangan</th>
+            <th>Barang</th>
+            <th>Jumlah</th>
+            <th>Petugas</th>
+        </tr>
+    </thead>
+    <tbody>
+        <?php foreach ($history_terbaru as $h): ?>
+        <tr>
+            <td><?= htmlspecialchars($h['id_transaksi']) ?></td>
+            <td><?= date('d-m-Y', strtotime($h['tanggal'])) ?></td>
+            <td><strong><?= $h['jenis'] === 'masuk' ? 'Barang Masuk' : 'Barang Keluar' ?></strong></td>
+            <td><?= htmlspecialchars($h['id_barang'] . ' · ' . $h['nama_barang']) ?></td>
+            <td><?= (int)$h['jumlah'] ?></td>
+            <td><?= htmlspecialchars($h['nama'] ?? '-') ?></td>
+        </tr>
+        <?php endforeach; ?>
+        <?php if (empty($history_terbaru)): ?>
+        <tr><td colspan="6">Belum ada riwayat barang masuk maupun keluar.</td></tr>
+        <?php endif; ?>
+    </tbody>
+</table>
+
+<?php elseif ($tab === 'masuk' && $bisa_kelola):
+    $po_list = $conn->query("SELECT p.id_po, pm.nama_pemasok, b.nama_barang, d.jumlah_pesan
+                             FROM pesanan_pembelian p
+                             JOIN pemasok pm ON p.id_pemasok = pm.id_pemasok
+                             JOIN detail_po d ON p.id_po = d.id_po
+                             JOIN barang b ON d.id_barang = b.id_barang
+                             WHERE p.status_po = 'dikirim'
+                             ORDER BY p.id_po ASC")->fetch_all(MYSQLI_ASSOC);
+
+    $selected_po = $po_list[0] ?? null;
+    if (isset($_GET['id_po'])) {
+        foreach ($po_list as $item) {
+            if ($item['id_po'] === $_GET['id_po']) {
+                $selected_po = $item;
+                break;
+            }
+        }
+    }
+?>
+<h3 class="g5">Catat Barang Masuk (Penerimaan PO)</h3>
+<?php if ($selected_po): ?>
+<form method="post" action="?hal=data_barang&tab=masuk" class="form-grid">
+    <div class="form-row">
+        <label>Nomor PO</label>
+        <select name="id_po" data-pilih="id_po">
+            <?php foreach ($po_list as $po): ?>
+                <option value="<?= htmlspecialchars($po['id_po']) ?>" <?= $po['id_po'] === $selected_po['id_po'] ? 'selected' : '' ?>>
+                    <?= htmlspecialchars($po['id_po'] . ' · ' . $po['nama_pemasok']) ?>
+                </option>
+            <?php endforeach; ?>
+        </select>
+    </div>
+    <div class="form-row">
+        <label>Barang</label>
+        <input type="text" value="<?= htmlspecialchars($selected_po['nama_barang']) ?>" readonly>
+    </div>
+    <div class="form-row">
+        <label>Jumlah dipesan</label>
+        <input type="number" value="<?= (int)$selected_po['jumlah_pesan'] ?>" readonly>
+    </div>
+    <div class="form-row">
+        <label>Jumlah diterima</label>
+        <input type="number" name="jumlah_diterima" value="<?= (int)$selected_po['jumlah_pesan'] ?>" min="1" required>
+    </div>
+    <div class="form-row">
+        <label></label>
+        <label class="g10">
+            <input type="checkbox" name="sesuai" checked class="g11">
+            Barang sesuai pesanan
+        </label>
+    </div>
+    <div class="form-row">
+        <label></label>
+        <div class="g12">
+            <button type="submit" name="aksi" value="simpan" class="btn">Simpan penerimaan</button>
+            <button type="submit" name="aksi" value="tolak" class="btn btn-outline">Tolak barang</button>
+        </div>
+    </div>
+</form>
+<?php else: ?>
+<div class="alert-box g5">Tidak ada pemesanan stok (PO) berstatus <b>dikirim</b> yang menunggu penerimaan.</div>
+<?php endif; ?>
+
+<?php elseif ($tab === 'keluar' && $bisa_keluar):
+    $stok_tersedia = $selected_id !== '' ? ambil_stok_barang($conn, $selected_id) : 0;
+?>
+<h3 class="g5">Catat Barang Keluar</h3>
+<?php if (empty($barang_opsi)): ?>
+    <div class="alert-box g5">Belum ada data barang. Silakan tambahkan barang terlebih dahulu di tab <b>Daftar Barang</b>.</div>
+<?php else: ?>
+<form method="post" action="?hal=data_barang&tab=keluar" class="form-grid">
+    <div class="form-row">
+        <label>Barang</label>
+        <select name="id_barang" data-pilih="id_barang">
+            <?php foreach ($barang_opsi as $b): ?>
+                <option value="<?= htmlspecialchars($b['id_barang']) ?>" <?= $b['id_barang'] === $selected_id ? 'selected' : '' ?>>
+                    <?= htmlspecialchars($b['id_barang'] . ' · ' . $b['nama_barang']) ?>
+                </option>
+            <?php endforeach; ?>
+        </select>
+    </div>
+    <div class="form-row">
+        <label>Stok tersedia</label>
+        <div class="g13"><?= $stok_tersedia ?></div>
+    </div>
+    <div class="form-row">
+        <label>Jumlah keluar</label>
+        <input type="number" name="jumlah" value="<?= $stok_tersedia > 0 ? min(50, $stok_tersedia) : 1 ?>" min="1" max="<?= max(1, $stok_tersedia) ?>" class="g14" required>
+    </div>
+    <div class="form-row">
+        <label></label>
+        <div>
+            <button type="submit" class="btn">Simpan transaksi</button>
+        </div>
+    </div>
+</form>
+<?php endif; ?>
+
+<?php else: // tab history
+    $filter_jenis  = $_GET['jenis'] ?? 'semua';
+    $filter_barang = trim($_GET['barang'] ?? '');
+
+    $where = [];
+    $types = '';
+    $params = [];
+    if ($filter_jenis === 'masuk' || $filter_jenis === 'keluar') {
+        $where[] = "t.jenis = ?";
+        $types .= 's';
+        $params[] = $filter_jenis;
+    }
+    if ($filter_barang !== '') {
+        $where[] = "t.id_barang = ?";
+        $types .= 's';
+        $params[] = $filter_barang;
+    }
+    $sql_where = $where ? (' WHERE ' . implode(' AND ', $where)) : '';
+    $sql_hist = "SELECT t.id_transaksi, t.tanggal, t.jenis, t.jumlah, b.id_barang, b.nama_barang, u.nama
+                 FROM transaksi_stok t
+                 JOIN barang b ON t.id_barang = b.id_barang
+                 LEFT JOIN pengguna u ON t.id_pengguna = u.id_pengguna"
+                 . $sql_where . " ORDER BY t.tanggal DESC, t.id_transaksi DESC";
+    $stmt_h = $conn->prepare($sql_hist);
+    if ($types !== '') {
+        $stmt_h->bind_param($types, ...$params);
+    }
+    $stmt_h->execute();
+    $history_all = $stmt_h->get_result()->fetch_all(MYSQLI_ASSOC);
+
+    $sum_masuk_f = 0;
+    $sum_keluar_f = 0;
+    foreach ($history_all as $row_h) {
+        if ($row_h['jenis'] === 'masuk') $sum_masuk_f += (int)$row_h['jumlah'];
+        else $sum_keluar_f += (int)$row_h['jumlah'];
+    }
+?>
+<div class="toolbar">
+    <form method="get" class="g17" style="flex-wrap:wrap;">
+        <input type="hidden" name="hal" value="data_barang">
+        <input type="hidden" name="tab" value="history">
+        <select name="jenis" onchange="this.form.submit()">
+            <option value="semua" <?= $filter_jenis === 'semua' ? 'selected' : '' ?>>Keterangan: Semua (Masuk &amp; Keluar)</option>
+            <option value="masuk" <?= $filter_jenis === 'masuk' ? 'selected' : '' ?>>Keterangan: Barang Masuk</option>
+            <option value="keluar" <?= $filter_jenis === 'keluar' ? 'selected' : '' ?>>Keterangan: Barang Keluar</option>
+        </select>
+        <select name="barang" onchange="this.form.submit()">
+            <option value="">Barang: Semua</option>
+            <?php foreach ($barang_opsi as $b): ?>
+                <option value="<?= htmlspecialchars($b['id_barang']) ?>" <?= $filter_barang === $b['id_barang'] ? 'selected' : '' ?>>
+                    <?= htmlspecialchars($b['id_barang'] . ' · ' . $b['nama_barang']) ?>
+                </option>
+            <?php endforeach; ?>
+        </select>
+        <button type="submit" class="btn">Filter</button>
+    </form>
+</div>
+
+<p style="margin:0 0 12px 0;">History ini mencatat seluruh pergerakan keluar dan masuk barang sehingga kerja sistem dapat dilacak dengan jelas.</p>
+
+<table>
+    <thead>
+        <tr>
+            <th>ID Transaksi</th>
+            <th>Tanggal</th>
+            <th>Keterangan</th>
+            <th>Kode Barang</th>
+            <th>Nama Barang</th>
+            <th>Jumlah</th>
+            <th>Petugas</th>
+        </tr>
+    </thead>
+    <tbody>
+        <?php foreach ($history_all as $h): ?>
+        <tr>
+            <td><?= htmlspecialchars($h['id_transaksi']) ?></td>
+            <td><?= date('d-m-Y', strtotime($h['tanggal'])) ?></td>
+            <td><strong><?= $h['jenis'] === 'masuk' ? 'Barang Masuk' : 'Barang Keluar' ?></strong></td>
+            <td><?= htmlspecialchars($h['id_barang']) ?></td>
+            <td><?= htmlspecialchars($h['nama_barang']) ?></td>
+            <td><?= (int)$h['jumlah'] ?></td>
+            <td><?= htmlspecialchars($h['nama'] ?? '-') ?></td>
+        </tr>
+        <?php endforeach; ?>
+        <?php if (empty($history_all)): ?>
+        <tr><td colspan="7">Belum ada data history sesuai filter yang dipilih.</td></tr>
+        <?php endif; ?>
+    </tbody>
+</table>
+
+<div class="g18" style="margin-top:16px;display:flex;justify-content:space-between;flex-wrap:wrap;gap:12px;">
+    <span><strong>Total Masuk (sesuai filter):</strong> <?= number_format($sum_masuk_f, 0, ',', '.') ?> unit</span>
+    <span><strong>Total Keluar (sesuai filter):</strong> <?= number_format($sum_keluar_f, 0, ',', '.') ?> unit</span>
+    <span><strong>Jumlah Riwayat:</strong> <?= count($history_all) ?> transaksi</span>
+</div>
+<?php endif; ?>
+
 <?php
     bawah();
     exit;
@@ -667,6 +1074,7 @@ $tampil_form = isset($_GET['tambah']) || $edit_item !== null;
 
 atas($page_title);
 ?>
+<div class="alert-box g3">Halaman ini menampilkan daftar <strong>Pemesanan Stok / Purchase Order (PO)</strong> ke pemasok (bukan pesanan dari pelanggan), mulai dari status <b>dibuat</b>, <b>dikirim</b>, hingga <b>diterima</b> di gudang.</div>
 <?php if ($pesan): ?><div class="alert-box g3"><?= htmlspecialchars($pesan) ?></div><?php endif; ?>
 <?php if ($error): ?><div class="alert-box alert-err g3"><?= htmlspecialchars($error) ?></div><?php endif; ?>
 
@@ -738,240 +1146,6 @@ atas($page_title);
         <?php endif; ?>
     </tbody>
 </table>
-<?php
-    bawah();
-    exit;
-}
-
-// ===== barang_masuk =====
-if ($hal === 'barang_masuk') {
-wajib_login(['admin_gudang']);
-$page_title = 'Barang Masuk';
-
-$pesan = '';
-$error = '';
-
-if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    $aksi   = $_POST['aksi'] ?? '';
-    $id_po  = trim($_POST['id_po'] ?? '');
-    $jumlah = (int)($_POST['jumlah_diterima'] ?? 0);
-    $sesuai = isset($_POST['sesuai']);
-
-    $stmt = $conn->prepare("SELECT d.id_barang, d.jumlah_pesan FROM detail_po d JOIN pesanan_pembelian p ON d.id_po = p.id_po WHERE p.id_po = ? AND p.status_po = 'dikirim'");
-    $stmt->bind_param("s", $id_po);
-    $stmt->execute();
-    $po_detail = $stmt->get_result()->fetch_assoc();
-
-    if (!$po_detail) {
-        $error = "PO tidak ditemukan atau belum berstatus dikirim.";
-    } elseif ($aksi === 'tolak' || !$sesuai) {
-        $pesan = "Barang pada $id_po ditolak karena tidak sesuai pesanan. Stok tidak berubah dan retur ditangani di luar sistem.";
-    } elseif ($jumlah <= 0) {
-        $error = "Jumlah diterima harus lebih dari 0.";
-    } elseif ($aksi === 'simpan') {
-        kunci_proses($conn);
-        try {
-            $stok_sebelum = ambil_stok_barang($conn, $po_detail['id_barang']);
-
-            $id_trx = kode_otomatis($conn, 'transaksi_stok', 'id_transaksi', 'TRX-', 4);
-            $id_user = $_SESSION['user']['id_pengguna'];
-            $ins = $conn->prepare("INSERT INTO transaksi_stok (id_transaksi, id_barang, id_pengguna, tanggal, jenis, jumlah) VALUES (?, ?, ?, CURDATE(), 'masuk', ?)");
-            $ins->bind_param("sssi", $id_trx, $po_detail['id_barang'], $id_user, $jumlah);
-            $ins->execute();
-
-            // Jika database tidak memiliki trigger otomatis, perbarui stok secara manual (anti double-update).
-            $stok_sesudah = ambil_stok_barang($conn, $po_detail['id_barang']);
-            if ($stok_sesudah === $stok_sebelum) {
-                $upd_stok = $conn->prepare("UPDATE barang SET stok = stok + ? WHERE id_barang = ?");
-                $upd_stok->bind_param("is", $jumlah, $po_detail['id_barang']);
-                $upd_stok->execute();
-                $stok_sesudah = $stok_sebelum + $jumlah;
-            }
-
-            $upd = $conn->prepare("UPDATE pesanan_pembelian SET status_po = 'diterima' WHERE id_po = ?");
-            $upd->bind_param("s", $id_po);
-            $upd->execute();
-
-            lepas_kunci($conn);
-            $pesan = "Penerimaan $jumlah unit tersimpan ($id_trx). Stok bertambah menjadi $stok_sesudah unit dan status $id_po diterima.";
-        } catch (mysqli_sql_exception $e) {
-            lepas_kunci($conn);
-            $error = pesan_error_aman("Gagal menyimpan barang masuk", $e);
-        }
-    }
-}
-
-$po_list = $conn->query("SELECT p.id_po, pm.nama_pemasok, b.nama_barang, d.jumlah_pesan
-                         FROM pesanan_pembelian p
-                         JOIN pemasok pm ON p.id_pemasok = pm.id_pemasok
-                         JOIN detail_po d ON p.id_po = d.id_po
-                         JOIN barang b ON d.id_barang = b.id_barang
-                         WHERE p.status_po = 'dikirim'
-                         ORDER BY p.id_po ASC")->fetch_all(MYSQLI_ASSOC);
-
-$selected_po = $po_list[0] ?? null;
-if (isset($_GET['id_po'])) {
-    foreach ($po_list as $item) {
-        if ($item['id_po'] === $_GET['id_po']) {
-            $selected_po = $item;
-            break;
-        }
-    }
-}
-
-atas($page_title);
-?>
-<?php if ($pesan): ?><div class="alert-box g4"><?= htmlspecialchars($pesan) ?></div><?php endif; ?>
-<?php if ($error): ?><div class="alert-box alert-err g4"><?= htmlspecialchars($error) ?></div><?php endif; ?>
-
-<?php if ($selected_po): ?>
-<form method="post" class="form-grid">
-    <div class="form-row">
-        <label>Nomor PO</label>
-        <select name="id_po" data-pilih="id_po">
-            <?php foreach ($po_list as $po): ?>
-                <option value="<?= htmlspecialchars($po['id_po']) ?>" <?= $po['id_po'] === $selected_po['id_po'] ? 'selected' : '' ?>>
-                    <?= htmlspecialchars($po['id_po'] . ' · ' . $po['nama_pemasok']) ?>
-                </option>
-            <?php endforeach; ?>
-        </select>
-    </div>
-    <div class="form-row">
-        <label>Barang</label>
-        <input type="text" value="<?= htmlspecialchars($selected_po['nama_barang']) ?>" readonly>
-    </div>
-    <div class="form-row">
-        <label>Jumlah dipesan</label>
-        <input type="number" value="<?= (int)$selected_po['jumlah_pesan'] ?>" readonly>
-    </div>
-    <div class="form-row">
-        <label>Jumlah diterima</label>
-        <input type="number" name="jumlah_diterima" value="<?= (int)$selected_po['jumlah_pesan'] ?>" min="1" required>
-    </div>
-    <div class="form-row">
-        <label></label>
-        <label class="g10">
-            <input type="checkbox" name="sesuai" checked class="g11">
-            Barang sesuai pesanan
-        </label>
-    </div>
-    <div class="form-row">
-        <label></label>
-        <div class="g12">
-            <button type="submit" name="aksi" value="simpan" class="btn">Simpan penerimaan</button>
-            <button type="submit" name="aksi" value="tolak" class="btn btn-outline">Tolak barang</button>
-        </div>
-    </div>
-</form>
-<?php else: ?>
-<div class="alert-box g5">Tidak ada pesanan pembelian (PO) berstatus <b>dikirim</b> yang menunggu penerimaan.</div>
-<?php endif; ?>
-<?php
-    bawah();
-    exit;
-}
-
-// ===== barang_keluar =====
-if ($hal === 'barang_keluar') {
-wajib_login(['penjualan']);
-$page_title = 'Barang Keluar';
-
-$pesan = '';
-$error = '';
-
-$barang_list = $conn->query("SELECT id_barang, nama_barang, stok FROM barang ORDER BY id_barang ASC")->fetch_all(MYSQLI_ASSOC);
-$selected_id = $_POST['id_barang'] ?? ($_GET['id_barang'] ?? ($barang_list[0]['id_barang'] ?? ''));
-
-if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    $jumlah = (int)($_POST['jumlah'] ?? 0);
-    $stok_sebelum = ambil_stok_barang($conn, $selected_id);
-
-    if ($selected_id === '') {
-        $error = "Silakan pilih barang terlebih dahulu.";
-    } elseif ($jumlah <= 0) {
-        $error = "Jumlah keluar harus lebih dari 0.";
-    } elseif ($jumlah > $stok_sebelum) {
-        $error = "Stok tidak mencukupi. Stok tersedia saat ini: $stok_sebelum unit.";
-    } else {
-        kunci_proses($conn);
-        try {
-            $id_trx = kode_otomatis($conn, 'transaksi_stok', 'id_transaksi', 'TRX-', 4);
-            $id_user = $_SESSION['user']['id_pengguna'];
-            $stmt = $conn->prepare("INSERT INTO transaksi_stok (id_transaksi, id_barang, id_pengguna, tanggal, jenis, jumlah) VALUES (?, ?, ?, CURDATE(), 'keluar', ?)");
-            $stmt->bind_param("sssi", $id_trx, $selected_id, $id_user, $jumlah);
-            $stmt->execute();
-
-            // Jika database tidak memiliki trigger otomatis, kurangi stok secara manual (anti double-update).
-            $stok_sesudah = ambil_stok_barang($conn, $selected_id);
-            if ($stok_sesudah === $stok_sebelum) {
-                $upd_stok = $conn->prepare("UPDATE barang SET stok = stok - ? WHERE id_barang = ?");
-                $upd_stok->bind_param("is", $jumlah, $selected_id);
-                $upd_stok->execute();
-            }
-
-            // Hitung ulang EOQ & ROP setelah stok berkurang (UC-06 & UC-07)
-            $metrik = hitung_metrik_eoq($conn, $selected_id);
-            if ($metrik) {
-                simpan_hasil_eoq($conn, $metrik);
-            }
-
-            lepas_kunci($conn);
-
-            if ($metrik && $metrik['perlu_pesan']) {
-                $pesan = "Tersimpan ($id_trx). Stok {$metrik['stok']} ≤ ROP {$metrik['rop']}, rekomendasi EOQ ({$metrik['eoq']} unit) tersedia di menu Rekomendasi EOQ.";
-            } elseif ($metrik) {
-                $pesan = "Tersimpan ($id_trx). Stok tersisa {$metrik['stok']} unit (masih di atas ROP {$metrik['rop']}).";
-            } else {
-                $pesan = "Transaksi keluar $id_trx berhasil disimpan.";
-            }
-        } catch (mysqli_sql_exception $e) {
-            lepas_kunci($conn);
-            $error = pesan_error_aman("Gagal menyimpan transaksi keluar", $e);
-        }
-    }
-}
-
-$stok_tersedia = $selected_id !== '' ? ambil_stok_barang($conn, $selected_id) : 0;
-
-atas($page_title);
-?>
-<?php if (empty($barang_list)): ?>
-    <div class="alert-box g5">Belum ada data barang. Silakan tambahkan barang terlebih dahulu di menu <b>Data Barang</b>.</div>
-<?php else: ?>
-<form method="post" class="form-grid">
-    <div class="form-row">
-        <label>Barang</label>
-        <select name="id_barang" data-pilih="id_barang">
-            <?php foreach ($barang_list as $b): ?>
-                <option value="<?= htmlspecialchars($b['id_barang']) ?>" <?= $b['id_barang'] === $selected_id ? 'selected' : '' ?>>
-                    <?= htmlspecialchars($b['id_barang'] . ' · ' . $b['nama_barang']) ?>
-                </option>
-            <?php endforeach; ?>
-        </select>
-    </div>
-    <div class="form-row">
-        <label>Stok tersedia</label>
-        <div class="g13"><?= $stok_tersedia ?></div>
-    </div>
-    <div class="form-row">
-        <label>Jumlah keluar</label>
-        <input type="number" name="jumlah" value="<?= $stok_tersedia > 0 ? min(50, $stok_tersedia) : 1 ?>" min="1" max="<?= max(1, $stok_tersedia) ?>" class="g14" required>
-    </div>
-    <div class="form-row">
-        <label></label>
-        <div>
-            <button type="submit" class="btn">Simpan transaksi</button>
-        </div>
-    </div>
-</form>
-<?php endif; ?>
-
-<?php if ($pesan): ?>
-    <div class="alert-box"><?= htmlspecialchars($pesan) ?></div>
-<?php endif; ?>
-<?php if ($error): ?>
-    <div class="alert-box alert-err"><?= htmlspecialchars($error) ?></div>
-<?php endif; ?>
 <?php
     bawah();
     exit;
@@ -1055,7 +1229,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     exit;
                 } catch (mysqli_sql_exception $e) {
                     lepas_kunci($conn);
-                    $error = pesan_error_aman("Gagal membuat pesanan pembelian", $e);
+                    $error = pesan_error_aman("Gagal membuat pemesanan stok (PO)", $e);
                 }
             }
         }
@@ -1208,7 +1382,7 @@ atas($page_title);
 // ===== pesanan_pembelian =====
 if ($hal === 'pesanan_pembelian') {
 wajib_login(['pembelian']);
-$page_title = 'Pesanan Pembelian';
+$page_title = 'Pemesanan Stok (PO)';
 
 $pesan = '';
 $error = '';
@@ -1219,7 +1393,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['kirim_po'])) {
         $upd->bind_param("s", $id_po);
         $upd->execute();
         if ($upd->affected_rows > 0) {
-            $pesan = "Pesanan pembelian $id_po berhasil dikirim ke pemasok.";
+            $pesan = "Pemesanan stok (PO) $id_po berhasil dikirim ke pemasok.";
         } else {
             $error = "PO $id_po tidak dapat dikirim (sudah dikirim atau tidak ditemukan).";
         }
@@ -1298,7 +1472,7 @@ atas($page_title);
     </form>
     <?php endif; ?>
 <?php else: ?>
-    <div class="alert-box g5">Belum ada pesanan pembelian. Buat PO dari menu <b>Rekomendasi EOQ</b>.</div>
+    <div class="alert-box g5">Belum ada pemesanan stok (PO). Buat PO dari menu <b>Rekomendasi EOQ</b>.</div>
 <?php endif; ?>
 <?php
     bawah();
@@ -1310,15 +1484,41 @@ if ($hal === 'laporan') {
 wajib_login(['pemilik']);
 $page_title = 'Laporan';
 
-$jenis   = $_GET['jenis'] ?? 'persediaan';
-$periode = $_GET['periode'] ?? date('Y');
+$jenis       = ($_GET['jenis'] ?? 'persediaan') === 'pemesanan' ? 'pemesanan' : 'persediaan';
+$periode_int = (int)($_GET['periode'] ?? date('Y'));
+$periode     = (string)$periode_int;
+
+// Rekap transaksi masuk & keluar pada periode tahun yang dipilih
+$mutasi_periode = [];
+$stmt_mut = $conn->prepare("SELECT id_barang,
+    COALESCE(SUM(CASE WHEN jenis = 'masuk' THEN jumlah ELSE 0 END), 0) AS masuk_thn,
+    COALESCE(SUM(CASE WHEN jenis = 'keluar' THEN jumlah ELSE 0 END), 0) AS keluar_thn
+    FROM transaksi_stok
+    WHERE YEAR(tanggal) = ?
+    GROUP BY id_barang");
+$stmt_mut->bind_param("i", $periode_int);
+$stmt_mut->execute();
+$res_mut = $stmt_mut->get_result();
+while ($rm = $res_mut->fetch_assoc()) {
+    $mutasi_periode[$rm['id_barang']] = [
+        'masuk' => (int)$rm['masuk_thn'],
+        'keluar' => (int)$rm['keluar_thn'],
+    ];
+}
 
 $res_barang = $conn->query("SELECT id_barang FROM barang ORDER BY id_barang ASC");
 $data_persediaan = [];
 $total_biaya_all = 0;
+$total_masuk_periode = 0;
+$total_keluar_periode = 0;
 while ($r = $res_barang->fetch_assoc()) {
     $m = hitung_metrik_eoq($conn, $r['id_barang']);
     if (!$m) continue;
+    $mp = $mutasi_periode[$r['id_barang']] ?? ['masuk' => 0, 'keluar' => 0];
+    $m['masuk_thn']  = $mp['masuk'];
+    $m['keluar_thn'] = $mp['keluar'];
+    $total_masuk_periode  += $mp['masuk'];
+    $total_keluar_periode += $mp['keluar'];
     $total_biaya_all += $m['tc'];
     $data_persediaan[] = $m;
 }
@@ -1328,7 +1528,7 @@ $stmt_po = $conn->prepare("SELECT p.id_po, p.tanggal_po, pm.nama_pemasok, p.tota
                            JOIN pemasok pm ON p.id_pemasok = pm.id_pemasok
                            WHERE YEAR(p.tanggal_po) = ?
                            ORDER BY p.id_po DESC");
-$stmt_po->bind_param("s", $periode);
+$stmt_po->bind_param("i", $periode_int);
 $stmt_po->execute();
 $data_po = $stmt_po->get_result()->fetch_all(MYSQLI_ASSOC);
 
@@ -1337,13 +1537,13 @@ atas($page_title);
 <form method="get" class="toolbar no-print">
     <input type="hidden" name="hal" value="laporan">
     <div class="g17">
-        <select name="jenis">
+        <select name="jenis" onchange="this.form.submit()">
             <option value="persediaan" <?= $jenis === 'persediaan' ? 'selected' : '' ?>>Jenis: Persediaan</option>
-            <option value="pemesanan" <?= $jenis === 'pemesanan' ? 'selected' : '' ?>>Jenis: Pemesanan</option>
+            <option value="pemesanan" <?= $jenis === 'pemesanan' ? 'selected' : '' ?>>Jenis: Pemesanan Stok (PO)</option>
         </select>
-        <select name="periode">
+        <select name="periode" onchange="this.form.submit()">
             <?php for ($t = (int)date('Y'); $t >= (int)date('Y') - 4; $t--): ?>
-                <option value="<?= $t ?>" <?= (int)$periode === $t ? 'selected' : '' ?>>Periode: <?= $t ?></option>
+                <option value="<?= $t ?>" <?= $periode_int === $t ? 'selected' : '' ?>>Periode: <?= $t ?></option>
             <?php endfor; ?>
         </select>
         <button type="submit" class="btn">Tampilkan</button>
@@ -1351,7 +1551,7 @@ atas($page_title);
     <button type="button" data-cetak class="btn">Unduh PDF</button>
 </form>
 
-<h3>Dadang Store</h3>
+<h3>Dadang Store &middot; Laporan <?= $jenis === 'persediaan' ? 'Persediaan' : 'Pemesanan Stok (PO)' ?> Tahun <?= $periode_int ?></h3>
 <?php if ($jenis === 'persediaan'): ?>
 <table>
     <thead>
@@ -1359,6 +1559,8 @@ atas($page_title);
             <th>Kode</th>
             <th>Nama</th>
             <th>Stok</th>
+            <th>Masuk (<?= $periode_int ?>)</th>
+            <th>Keluar (<?= $periode_int ?>)</th>
             <th>EOQ</th>
             <th>ROP</th>
             <th>Total biaya</th>
@@ -1370,18 +1572,22 @@ atas($page_title);
             <td><?= htmlspecialchars($row['id_barang']) ?></td>
             <td><?= htmlspecialchars($row['nama_barang']) ?></td>
             <td><?= (int)$row['stok'] ?></td>
+            <td><?= (int)$row['masuk_thn'] ?></td>
+            <td><?= (int)$row['keluar_thn'] ?></td>
             <td><?= (int)$row['eoq'] ?></td>
             <td><?= (int)$row['rop'] ?></td>
             <td><?= rupiah($row['tc']) ?></td>
         </tr>
         <?php endforeach; ?>
         <?php if (empty($data_persediaan)): ?>
-        <tr><td colspan="6">Belum ada data barang.</td></tr>
+        <tr><td colspan="8">Belum ada data barang.</td></tr>
         <?php endif; ?>
     </tbody>
 </table>
-<div class="g18">
-    Total biaya persediaan: <?= rupiah($total_biaya_all) ?>
+<div class="g18" style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:12px;">
+    <span>Total Masuk (<?= $periode_int ?>): <?= number_format($total_masuk_periode, 0, ',', '.') ?> unit</span>
+    <span>Total Keluar (<?= $periode_int ?>): <?= number_format($total_keluar_periode, 0, ',', '.') ?> unit</span>
+    <span>Total biaya persediaan: <?= rupiah($total_biaya_all) ?></span>
 </div>
 <?php else: ?>
 <table>
@@ -1405,7 +1611,7 @@ atas($page_title);
         </tr>
         <?php endforeach; ?>
         <?php if (empty($data_po)): ?>
-        <tr><td colspan="5">Tidak ada data pesanan pembelian pada periode <?= htmlspecialchars($periode) ?>.</td></tr>
+        <tr><td colspan="5">Tidak ada data pemesanan stok (PO) pada periode <?= htmlspecialchars($periode) ?>.</td></tr>
         <?php endif; ?>
     </tbody>
 </table>
