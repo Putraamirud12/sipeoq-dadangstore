@@ -277,8 +277,15 @@ foreach ($menus as $m) { if (akses_penuh() && $m['file'] === $current) $label = 
 <?php
 }
 
-function bawah() { ?>
+function bawah() {
+$u = $_SESSION['user'] ?? [];
+$nama_u = $u['nama'] ?? ($u['username'] ?? 'Pengguna');
+?>
         </main>
+        <footer class="mobile-footer no-print">
+            <span class="mobile-user"><?= htmlspecialchars($nama_u) ?></span>
+            <a href="?hal=logout" class="btn-logout-bottom">Keluar</a>
+        </footer>
     </div>
 </div>
 <script src="assets/script.js"></script>
